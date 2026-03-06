@@ -1,0 +1,37 @@
+This patch prepends an Emscripten detection block to InnoDB's CMakeLists.txt.
+It acts as a safety net: the primary mechanism for disabling Linux-specific
+features is the CMake command-line flags in the Dockerfile. This patch ensures
+correctness even if those flags are omitted or if the InnoDB CMakeLists.txt
+has its own feature detection that would re-enable something.
+
+The IF(EMSCRIPTEN) guard only activates when building with emcmake, which
+sets the EMSCRIPTEN CMake variable. It has zero impact on native builds.
+
+Apply with: patch -p1 -d /path/to/mariadb-10.11.6-source --fuzz=3
+
+Tested against: MariaDB 10.11.6 source
+  storage/innobase/CMakeLists.txt begins with:
+    # Copyright (c) 2006, 2023, Oracle and/or its affiliates.
+    # Copyright (c) 2020, 2023, MariaDB Corporation.
+    #
+
+--- a/storage/innobase/CMakeLists.txt
++++ b/storage/innobase/CMakeLists.txt
+@@ -1,2 +1,18 @@
++# [Emscripten] Disable Linux-specific InnoDB features for WebAssembly builds.
++# This is a safety net — the primary mechanism is CMake flags in the Dockerfile.
++# These FORCE-set cache variables override any detection logic below.
++IF(EMSCRIPTEN)
++  SET(HAVE_LINUX_NATIVE_AIO OFF CACHE BOOL "" FORCE)
++  SET(HAVE_LINUX_LARGE_PAGES OFF CACHE BOOL "" FORCE)
++  SET(HAVE_MADVISE OFF CACHE BOOL "" FORCE)
++  SET(HAVE_FALLOCATE OFF CACHE BOOL "" FORCE)
++  SET(HAVE_POSIX_FALLOCATE OFF CACHE BOOL "" FORCE)
++  SET(HAVE_SCHED_GETCPU OFF CACHE BOOL "" FORCE)
++  SET(HAVE_LIBNUMA OFF CACHE BOOL "" FORCE)
++  ADD_DEFINITIONS(-DUNIV_NO_LINUX_NATIVE_AIO)
++  MESSAGE(STATUS "InnoDB: Emscripten build — Linux-specific features disabled")
++ENDIF()
++
+ # Copyright (c) 2006, 2023, Oracle and/or its affiliates.
+ # Copyright (c) 2020, 2023, MariaDB Corporation.
