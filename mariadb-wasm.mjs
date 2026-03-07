@@ -153,7 +153,7 @@ export class MariaDB {
         const fsType = resolveFs(options.fs);
         db._fsType = fsType;
 
-        const modulePath = options.modulePath || './mariadbd.js';
+        const modulePath = options.modulePath || './output/mariadbd.mjs';
         const { default: createMariaDB } = await import(modulePath);
 
         db._module = await createMariaDB({
@@ -161,8 +161,8 @@ export class MariaDB {
                 const dir = modulePath.substring(0, modulePath.lastIndexOf('/') + 1);
                 return dir + path;
             },
-            print: (text) => { /* MariaDB server stdout */ },
-            printErr: (text) => { /* MariaDB server stderr */ },
+            print: (text) => { if (options.verbose) console.log('[mariadbd]', text); },
+            printErr: (text) => { if (options.verbose) console.error('[mariadbd]', text); },
         });
 
         // Mount the persistence filesystem BEFORE initializing MariaDB.

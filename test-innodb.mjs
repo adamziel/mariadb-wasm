@@ -17,6 +17,8 @@
 
 import { MariaDB } from './mariadb-wasm.mjs';
 
+const MODULE_PATH = process.env.MARIADB_MODULE_PATH || './output/mariadbd.mjs';
+
 let db;
 let passed = 0;
 let failed = 0;
@@ -59,7 +61,7 @@ function assertThrows(fn, message) {
 async function testInit() {
     console.log('\n--- Test Suite 1: Initialization ---');
 
-    db = await MariaDB.create({ fs: 'memfs' });
+    db = await MariaDB.create({ fs: 'memfs', modulePath: MODULE_PATH });
     assert(db !== null, 'MariaDB instance created');
     assert(db.fsType === 'memfs', 'FS type is memfs');
 }

@@ -202,7 +202,6 @@ int mariadbd_init(void) {
         "--max-heap-table-size=1M",
 
         /* Disable features we don't need */
-        "--performance-schema=OFF",
         "--skip-name-resolve",
         NULL
     };
