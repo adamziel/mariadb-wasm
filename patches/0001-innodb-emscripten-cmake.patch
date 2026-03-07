@@ -9,15 +9,9 @@ sets the EMSCRIPTEN CMake variable. It has zero impact on native builds.
 
 Apply with: patch -p1 -d /path/to/mariadb-10.11.6-source --fuzz=3
 
-Tested against: MariaDB 10.11.6 source
-  storage/innobase/CMakeLists.txt begins with:
-    # Copyright (c) 2006, 2023, Oracle and/or its affiliates.
-    # Copyright (c) 2020, 2023, MariaDB Corporation.
-    #
-
 --- a/storage/innobase/CMakeLists.txt
 +++ b/storage/innobase/CMakeLists.txt
-@@ -1,2 +1,18 @@
+@@ -1,3 +1,19 @@
 +# [Emscripten] Disable Linux-specific InnoDB features for WebAssembly builds.
 +# This is a safety net — the primary mechanism is CMake flags in the Dockerfile.
 +# These FORCE-set cache variables override any detection logic below.
@@ -33,5 +27,6 @@ Tested against: MariaDB 10.11.6 source
 +  MESSAGE(STATUS "InnoDB: Emscripten build — Linux-specific features disabled")
 +ENDIF()
 +
- # Copyright (c) 2006, 2023, Oracle and/or its affiliates.
- # Copyright (c) 2020, 2023, MariaDB Corporation.
+
+ # Copyright (c) 2006, 2017, Oracle and/or its affiliates. All rights reserved.
+ # Copyright (c) 2014, 2022, MariaDB Corporation.
