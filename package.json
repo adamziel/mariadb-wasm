@@ -1,0 +1,15 @@
+{
+	"name": "mariadb-wasm",
+	"version": "0.1.0",
+	"description": "MariaDB 11.4 embedded server compiled to WebAssembly",
+	"license": "GPL-2.0-or-later",
+	"main": "dist/mariadb.js",
+	"files": [
+		"dist/mariadb.js",
+		"dist/mariadb.wasm"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/adamziel/mariadb-wasm"
+	}
+}

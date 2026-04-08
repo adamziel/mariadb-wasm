@@ -123,6 +123,129 @@ build_wasm() {
     mkdir -p "$WASM_BUILD_DIR"
     cd "$WASM_BUILD_DIR"
 
+    # Patch readline.cmake to skip the curses dependency when cross-
+    # compiling for Emscripten. The embedded server has no interactive
+    # terminal, so readline/curses are never used.
+    sed -i.bak 's/FIND_CURSES()/# FIND_CURSES() — skipped for Emscripten/' \
+        "$MARIADB_SRC/cmake/readline.cmake"
+
+    # Skip the MariaDB Connector/C build entirely. The embedded server
+    # is accessed via direct C API calls (cwrap), not through a client
+    # library. The connector needs GnuTLS/OpenSSL which don't exist in
+    # the Emscripten sysroot.
+    cat > "$MARIADB_SRC/cmake/mariadb_connector_c.cmake" << 'PATCH'
+# Stubbed out for Emscripten — we only need the embedded server,
+# not the client connector library.
+MESSAGE("== Skipping MariaDB Connector/C (not needed for embedded server)")
+SET(MARIADB_CONNECTOR_C_VERSION "stub")
+PATCH
+
+    # Patch thr_timer.c to skip thread creation. The timer thread
+    # manages query timeouts via setitimer/threads — neither works in
+    # WASM. For the embedded server this is fine: it's single-threaded
+    # and doesn't need timeouts.
+    python3 -c "
+import sys
+path = sys.argv[1]
+txt = open(path).read()
+# Replace the thread creation block with a simple success return.
+# We keep the queue/mutex init but skip the timer_handler thread.
+txt = txt.replace(
+    '/* Create a thread to handle timers */',
+    '/* Create a thread to handle timers */\n'
+    '#ifdef __EMSCRIPTEN__\n'
+    '  /* Skip timer thread in WASM — no threading, no timeouts needed */\n'
+    '  DBUG_RETURN(0);\n'
+    '#endif'
+)
+open(path, 'w').write(txt)
+" "$MARIADB_SRC/mysys/thr_timer.c"
+
+    # Patch Aria's init to register the handler but skip the actual
+    # filesystem/thread initialization. Aria is compiled as MANDATORY
+    # (the SQL engine depends on its types), but the embedded WASM
+    # server doesn't need it at runtime — MyISAM and MEMORY suffice.
+    python3 -c "
+import sys
+path = sys.argv[1]
+txt = open(path).read()
+txt = txt.replace(
+    'static int ha_maria_init(void *p)\n{',
+    'static int ha_maria_init(void *p)\n{\n'
+    '#ifdef __EMSCRIPTEN__\n'
+    '  /* In WASM, register the handler minimally but skip filesystem\n'
+    '     and thread init. MyISAM/MEMORY are the actual storage engines. */\n'
+    '  maria_hton= (handlerton *)p;\n'
+    '  maria_hton->db_type= DB_TYPE_ARIA;\n'
+    '  maria_hton->create= maria_create_handler;\n'
+    '  maria_hton->flags= (HTON_CAN_RECREATE | HTON_SUPPORT_LOG_TABLES |\n'
+    '                      HTON_NO_ROLLBACK |\n'
+    '                      HTON_TRANSACTIONAL_AND_NON_TRANSACTIONAL);\n'
+    '  return 0;\n'
+    '#endif'
+)
+open(path, 'w').write(txt)
+" "$MARIADB_SRC/storage/maria/ha_maria.cc"
+
+    # Patch pcre.cmake for Emscripten cross-compilation:
+    # 1. Pass the toolchain file so cmake knows we're targeting WASM
+    # 2. Strip macOS-specific -arch/-isysroot flags from C flags that
+    #    get inherited from the parent cmake and break emcc
+    python3 -c "
+import sys
+path = sys.argv[1]
+txt = open(path).read()
+# Add toolchain file to ExternalProject cmake args
+txt = txt.replace(
+    '\"-DCMAKE_C_COMPILER=\${CMAKE_C_COMPILER}\"',
+    '\"-DCMAKE_C_COMPILER=\${CMAKE_C_COMPILER}\"\n'
+    '      \"-DCMAKE_TOOLCHAIN_FILE=\${CMAKE_TOOLCHAIN_FILE}\"'
+)
+# Strip macOS flags from pcre2_flags before they're passed
+txt = txt.replace(
+    'SET(pcre2_flags\${v} \"\${CMAKE_C_FLAGS\${v}}\")',
+    'STRING(REGEX REPLACE \"-arch [^ ]+\" \"\" _clean_flags\${v} \"\${CMAKE_C_FLAGS\${v}}\")\n'
+    '    STRING(REGEX REPLACE \"-isysroot [^ ]+\" \"\" _clean_flags\${v} \"\${_clean_flags\${v}}\")\n'
+    '    SET(pcre2_flags\${v} \"\${_clean_flags\${v}}\")'
+)
+open(path, 'w').write(txt)
+" "$MARIADB_SRC/cmake/pcre.cmake"
+
+    # Also skip building client tools, tests, and the minbuild/smoketest
+    # targets which depend on the connector library we just stubbed out.
+    python3 -c "
+import re, sys
+path = sys.argv[1]
+txt = open(path).read()
+txt = txt.replace('ADD_SUBDIRECTORY(client)', '# ADD_SUBDIRECTORY(client)')
+txt = txt.replace('ADD_SUBDIRECTORY(tests)', '# ADD_SUBDIRECTORY(tests)')
+# Comment out the entire IF(NOT WITHOUT_SERVER) block at the end that
+# defines minbuild and smoketest targets (they need client binaries).
+# Remove the final IF(NOT WITHOUT_SERVER) block that defines minbuild
+# and smoketest targets. We find the last occurrence and remove
+# everything from it to its matching ENDIF() (handling nesting).
+idx = txt.rfind('IF(NOT WITHOUT_SERVER)')
+if idx >= 0:
+    depth = 0
+    i = idx
+    end_idx = len(txt)
+    while i < len(txt):
+        line = ''
+        j = txt.find('\n', i)
+        if j < 0: j = len(txt)
+        line = txt[i:j].strip().upper()
+        if line.startswith('IF(') or line.startswith('IF ('):
+            depth += 1
+        elif line.startswith('ENDIF'):
+            depth -= 1
+            if depth == 0:
+                end_idx = j + 1
+                break
+        i = j + 1
+    txt = txt[:idx] + '# minbuild/smoketest targets skipped for Emscripten\n' + txt[end_idx:]
+open(path, 'w').write(txt)
+" "$MARIADB_SRC/CMakeLists.txt"
+
     emcmake cmake "$MARIADB_SRC" \
         -DCMAKE_BUILD_TYPE=Release \
         -DIMPORT_EXECUTABLES="$HOST_BUILD_DIR/import_executables.cmake" \
@@ -131,7 +254,7 @@ build_wasm() {
         -DHAVE_IB_GCC_ATOMIC_BUILTINS=1 \
         \
         -DWITH_EMBEDDED_SERVER=ON \
-        -DWITHOUT_SERVER=ON \
+        -DWITHOUT_SERVER=OFF \
         -DWITHOUT_DYNAMIC_PLUGINS=1 \
         -DDISABLE_SHARED=1 \
         -DENABLED_PROFILING=OFF \
@@ -170,8 +293,9 @@ build_wasm() {
         -DPLUGIN_AUTH_PAM=NO \
         -DPLUGIN_MARIA=NO \
         \
-        -DCMAKE_C_FLAGS="-O2 -DHAVE_DLERROR" \
-        -DCMAKE_CXX_FLAGS="-O2 -DHAVE_DLERROR" \
+        -DCMAKE_C_FLAGS="-O2 -DHAVE_DLERROR -Wno-implicit-function-declaration -I$WASM_BUILD_DIR/extra/pcre2/src/pcre2-build/interface" \
+        -DCMAKE_CXX_FLAGS="-O2 -DHAVE_DLERROR -I$WASM_BUILD_DIR/extra/pcre2/src/pcre2-build/interface" \
+        -DCMAKE_EXE_LINKER_FLAGS="-sNODERAWFS=1" \
         2>&1 | tail -30
 
     # Build the embedded server library
@@ -246,7 +370,8 @@ link_wasm() {
             "_malloc",
             "_free"
         ]' \
-        -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","allocateUTF8"]' \
+        -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString","stringToUTF8","allocateUTF8","getValue","FS","NODEFS"]' \
+        -lnodefs.js \
         -sERROR_ON_UNDEFINED_SYMBOLS=0 \
         -sFILESYSTEM=1 \
         -sEXIT_RUNTIME=0 \
