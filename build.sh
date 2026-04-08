@@ -161,27 +161,51 @@ txt = txt.replace(
 open(path, 'w').write(txt)
 " "$MARIADB_SRC/mysys/thr_timer.c"
 
-    # Patch Aria's init to register the handler but skip the actual
-    # filesystem/thread initialization. Aria is compiled as MANDATORY
-    # (the SQL engine depends on its types), but the embedded WASM
-    # server doesn't need it at runtime — MyISAM and MEMORY suffice.
+    # Patch Aria for WASM: skip control file, translog, recovery,
+    # and checkpoint threads, but keep maria_init() and pagecache
+    # so Aria can handle temp tables.
     python3 -c "
 import sys
 path = sys.argv[1]
 txt = open(path).read()
+# Insert an #ifdef block that does the minimal init needed for
+# temp tables: maria_init + pagecache, but no control file/translog
 txt = txt.replace(
     'static int ha_maria_init(void *p)\n{',
     'static int ha_maria_init(void *p)\n{\n'
     '#ifdef __EMSCRIPTEN__\n'
-    '  /* In WASM, register the handler minimally but skip filesystem\n'
-    '     and thread init. MyISAM/MEMORY are the actual storage engines. */\n'
+    '  { int res= 0;\n'
     '  maria_hton= (handlerton *)p;\n'
     '  maria_hton->db_type= DB_TYPE_ARIA;\n'
     '  maria_hton->create= maria_create_handler;\n'
+    '  maria_hton->panic= maria_hton_panic;\n'
+    '  maria_hton->tablefile_extensions= ha_maria_exts;\n'
+    '  maria_hton->commit= maria_commit;\n'
+    '  maria_hton->rollback= maria_rollback;\n'
     '  maria_hton->flags= (HTON_CAN_RECREATE | HTON_SUPPORT_LOG_TABLES |\n'
     '                      HTON_NO_ROLLBACK |\n'
     '                      HTON_TRANSACTIONAL_AND_NON_TRANSACTIONAL);\n'
-    '  return 0;\n'
+    '  bzero(maria_log_pagecache, sizeof(*maria_log_pagecache));\n'
+    '  maria_tmpdir= &mysql_tmpdir_list;\n'
+    '  res= maria_init();\n'
+    '  if (!res) {\n'
+    '    res= !init_pagecache(maria_pagecache,\n'
+    '                         (size_t) pagecache_buffer_size, pagecache_division_limit,\n'
+    '                         pagecache_age_threshold, maria_block_size, pagecache_file_hash_size,\n'
+    '                         0);\n'
+    '  }\n'
+    '  if (!res) {\n'
+    '    res= !init_pagecache(maria_log_pagecache,\n'
+    '                         TRANSLOG_PAGECACHE_SIZE, 0, 0,\n'
+    '                         TRANSLOG_PAGE_SIZE, 0, 0);\n'
+    '  }\n'
+    
+    '  if (res)\n'
+    '    maria_hton= 0;\n'
+    '  maria_multi_threaded= maria_in_ha_maria= TRUE;\n'
+    '  maria_create_trn_hook= maria_create_trn_for_mysql;\n'
+    '  maria_pagecache->extra_debug= 1;\n'
+    '  return res; }\n'
     '#endif'
 )
 open(path, 'w').write(txt)
