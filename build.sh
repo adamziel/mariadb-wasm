@@ -161,6 +161,15 @@ txt = txt.replace(
 open(path, 'w').write(txt)
 " "$MARIADB_SRC/mysys/thr_timer.c"
 
+    # Patch mysqld.cc so --skip-grant-tables also skips loading
+    # the mysql.servers table. Without this, the embedded server
+    # errors on "Can't open and lock privilege tables" even with
+    # --skip-grant-tables because servers_init() is hardcoded to
+    # always read the table.
+    sed -i.bak 's/servers_init(0)/servers_init(opt_noacl)/' \
+        "$MARIADB_SRC/sql/mysqld.cc"
+
+
     # Patch Aria for WASM: skip control file, translog, recovery,
     # and checkpoint threads, but keep maria_init() and pagecache
     # so Aria can handle temp tables.
