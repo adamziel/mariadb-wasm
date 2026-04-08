@@ -367,6 +367,7 @@ link_wasm() {
             "_mysql_select_db",
             "_mysql_info",
             "_mysql_get_server_info",
+            "_mysql_insert_id",
             "_malloc",
             "_free"
         ]' \
