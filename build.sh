@@ -409,7 +409,7 @@ link_wasm() {
         -sERROR_ON_UNDEFINED_SYMBOLS=0 \
         -sFILESYSTEM=1 \
         -sEXIT_RUNTIME=0 \
-        -sWASM_BIGINT=0 \
+        -sWASM_BIGINT=1 \
         -sENVIRONMENT='web,node' \
         --no-entry \
         $LIBS \
